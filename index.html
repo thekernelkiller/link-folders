@@ -200,7 +200,7 @@
             <div id="note-editor-wrapper" class="note-editor-wrapper hidden">
               <div class="note-editor-bar">
                 <button type="button" id="note-format-toggle" aria-expanded="false" aria-controls="note-format-toolbar">Format</button>
-                <button type="button" id="note-preview-toggle" aria-pressed="false" aria-controls="note-live-preview">Preview</button>
+                <button type="button" id="note-source-toggle" aria-pressed="false" aria-controls="note-inline-editor">Source</button>
                 <span id="note-save-status" class="note-save-status" role="status"></span>
               </div>
               <div id="note-format-toolbar" class="note-format-toolbar hidden" role="group" aria-label="Markdown formatting">
@@ -213,13 +213,11 @@
                 <button type="button" data-format="code">Inline code</button>
                 <button type="button" data-format="fence">Code block</button>
                 <button type="button" data-format="bullets">Bullets</button>
+                <button type="button" data-format="task">To-do</button>
                 <button type="button" data-format="image">Image</button>
 
               </div>
-              <div class="note-editor-panes">
-                <textarea id="note-inline-editor" class="note-inline-editor" aria-label="Markdown source" placeholder="Start writing…" spellcheck="false"></textarea>
-                <section id="note-live-preview" class="note-markdown-body note-live-preview" tabindex="0" aria-label="Live preview"></section>
-              </div>
+              <div id="note-inline-editor" class="note-inline-editor"></div>
             </div>
           </div>
           

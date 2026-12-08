@@ -45,6 +45,13 @@ markdown.use({
     mathExtension("mathBlock", /^ {0,3}\$\$\s*([\s\S]+?)\s*\$\$[ \t]*(?:\n|$)/, true),
     mathExtension("mathInline", /^\$(?![\s$])((?:\\[^\n]|[^$\\\n])+?)\$(?![\d$])/, false)
   ],
+  tokenizer: {
+    lheading(source) {
+      // Marked otherwise reads a lone unfinished list marker as a Setext underline.
+      if (!this.lexer.state.top && /^[^\n]+\n[ \t]*-[ \t]*(?:\n|$)/.test(source)) return undefined;
+      return false;
+    }
+  },
   renderer: {
     code({ text, lang }) {
       if (lang?.trim() === "mermaid") return `<pre><code data-mermaid="">${escapeHtml(text)}</code></pre>`;
@@ -56,8 +63,36 @@ markdown.use({
   }
 });
 
+export function normalizeListIndent(source) {
+  const parents = [];
+  let fence = null;
+  return source.replace(/\r\n?/g, "\n").split("\n").map((line) => {
+    const fenceMarker = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (fenceMarker?.[0] === fence[0] && fenceMarker.length >= fence.length &&
+          /^[ \t]*(?:`{3,}|~{3,})[ \t]*$/.test(line)) fence = null;
+      return line;
+    }
+    if (fenceMarker) {
+      fence = fenceMarker;
+      return line;
+    }
+    const match = /^( *)([-+*]|\d{1,9}[.)])( +|$)/.exec(line);
+    if (!match) {
+      if (!line.trim() || /^\S/.test(line)) parents.length = 0;
+      return line;
+    }
+    const indent = match[1].length;
+    while (parents.length && parents.at(-1).indent >= indent) parents.pop();
+    const parent = parents.at(-1);
+    const adjusted = parent ? Math.max(indent + parent.shift, parent.content) : indent;
+    parents.push({ indent, shift: adjusted - indent, content: adjusted + match[2].length + Math.max(1, match[3].length) });
+    return " ".repeat(adjusted - indent) + line;
+  }).join("\n");
+}
+
 function renderMarkdownToHtml(source) {
-  return DOMPurify.sanitize(markdown.parse(source), {
+  return DOMPurify.sanitize(markdown.parse(normalizeListIndent(source)), {
     ALLOWED_TAGS: [
       "a", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4",
       "h5", "h6", "hr", "img", "input", "li", "mark", "ol", "p", "pre",
@@ -181,7 +216,7 @@ export function formatMarkdown(source, start, end, style) {
     return { start, end, text: prefix + url + ")",
       selectionStart: start + prefix.length, selectionEnd: start + prefix.length + url.length };
   }
-  if (style in lineMarkers || style === "fence") {
+  if (style in lineMarkers || style === "fence" || style === "task") {
     const lineStart = start === 0 ? 0 : source.lastIndexOf("\n", start - 1) + 1;
     const nextBreak = source.indexOf("\n", end > start && source[end - 1] === "\n" ? end - 1 : end);
     const lineEnd = nextBreak < 0 ? source.length : nextBreak;
@@ -191,6 +226,18 @@ export function formatMarkdown(source, start, end, style) {
       const prefix = fence + "\n";
       return { start: lineStart, end: lineEnd, text: prefix + lines + "\n" + fence,
         selectionStart: start + prefix.length, selectionEnd: Math.min(end, lineEnd) + prefix.length };
+    }
+    if (style === "task") {
+      const text = lines.split("\n").map((line) => {
+        if (/^[ \t]*(?:[-+*]|\d{1,9}[.)]) +\[[ xX]\](?: |$)/.test(line)) {
+          return line.replace(/\[[ xX]\] ?/, "");
+        }
+        const match = /^([ \t]*(?:[-+*]|\d{1,9}[.)]))(?: +|$)/.exec(line);
+        if (match) return match[1] + " [ ] " + line.slice(match[0].length);
+        return line.replace(/^([ \t]*)/, "$1- [ ] ");
+      }).join("\n");
+      return { start: lineStart, end: lineEnd, text,
+        selectionStart: selected ? lineStart : lineStart + text.length, selectionEnd: lineStart + text.length };
     }
     const marker = lineMarkers[style];
     const parts = lines.split("\n");
