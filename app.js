@@ -1,5 +1,6 @@
+import { createNoteEditor } from "./live-editor.js";
 import { previewDocument, downloadBlob } from "./documents.js";
-import { formatMarkdown, renderMarkdown } from "./markdown.js";
+import { formatMarkdown, normalizeListIndent, renderMarkdown } from "./markdown.js";
 import {
   signInAnonymously,
   onAuthStateChanged,
@@ -235,7 +236,7 @@ let unsubDocuments;
 let documentPreview;
 const notePreviewContainer = document.getElementById("note-preview-container");
 const noteRenderedContent  = document.getElementById("note-rendered-content");
-const noteInlineEditor     = document.getElementById("note-inline-editor");
+const noteInlineEditor = createNoteEditor(document.getElementById("note-inline-editor"));
 const activeNoteEditBtn    = document.getElementById("active-note-edit-btn");
 const activeNoteShareBtn   = document.getElementById("active-note-share-btn");
 const activeNoteSaveBtn    = document.getElementById("active-note-save-btn");
@@ -1417,44 +1418,41 @@ function openInlineNoteEditor(noteId = null, parentId = "root") {
   if (previewToggleViewer) previewToggleViewer.classList.add("hidden");
   if (activeLinkOpen) activeLinkOpen.classList.add("hidden");
 
-  if (noteId && workspaceItems[noteId]) {
-    const item = workspaceItems[noteId];
-    currentPreviewItem = item;
-    activeTitle.textContent = item.title;
-    noteInlineTitleInput.value = item.title || "";
-    noteInlineEditor.value = item.content || "";
-    setTimeout(() => noteInlineEditor.focus(), 50);
-  } else {
-    currentPreviewItem = { id: null, type: "note", title: "", content: "", parentId: noteDialogParentId, isNew: true };
-    activeTitle.textContent = "New Note";
-    noteInlineTitleInput.value = "";
-    noteInlineEditor.value = "";
-    setTimeout(() => noteInlineTitleInput.focus(), 50);
-  }
+  const item = noteId && workspaceItems[noteId];
+  const base = { title: item?.title || "", content: item?.content || "" };
+  currentPreviewItem = item || { id: null, type: "note", ...base, parentId: noteDialogParentId, isNew: true };
+  activeTitle.textContent = item?.title || "New Note";
   const key = noteDraftKey(activeWorkspaceId, noteId || `new:${noteDialogParentId}`);
-  const base = { title: noteInlineTitleInput.value, content: noteInlineEditor.value };
   const cached = readNoteDraft(key);
   noteEdit = pendingNoteEdits.get(key) || {
     key, id: noteId, uid: currentUser.uid, workspaceId: activeWorkspaceId,
     base, value: cached || base, local: Boolean(cached)
   };
   noteInlineTitleInput.value = noteEdit.value.title;
-  noteInlineEditor.value = noteEdit.value.content;
+  const normalized = normalizeListIndent(noteEdit.value.content);
+  noteInlineEditor.value = normalized;
+  if (!pendingNoteEdits.has(key)) {
+    noteEdit.value = { ...noteEdit.value, content: normalized };
+    if (!cached) noteEdit.base = noteEdit.value;
+    else if (normalized !== cached.content) {
+      try { localStorage.setItem(key, JSON.stringify(noteEdit.value)); }
+      catch { noteEdit.local = false; }
+    }
+  }
   updateNoteStatus(noteEdit);
   if (cached && noteId) scheduleNoteSync(noteEdit);
-  setPreviewMode(!phoneLayout.matches);
+  setSourceMode(false);
   showFormatToolbar(false);
-  updateLivePreview();
+  if (item) noteInlineEditor.focus();
+  else noteInlineTitleInput.focus();
 }
 
-const livePreview = document.getElementById("note-live-preview");
 const formatToolbar = document.getElementById("note-format-toolbar");
 const formatToggle = document.getElementById("note-format-toggle");
-const previewToggle = document.getElementById("note-preview-toggle");
+const sourceToggle = document.getElementById("note-source-toggle");
 const noteSaveStatus = document.getElementById("note-save-status");
 const pendingNoteEdits = new Map();
 let noteEdit;
-let previewFrame;
 
 function isEditingNote() {
   return !noteEditorWrapper.classList.contains("hidden");
@@ -1577,39 +1575,20 @@ window.addEventListener("offline", () => {
   if (isEditingNote() && noteEdit) updateNoteStatus(noteEdit);
 });
 
-function setPreviewMode(enabled) {
-  noteEditorWrapper.classList.toggle("show-live-preview", enabled);
-  previewToggle.setAttribute("aria-pressed", String(enabled));
-  previewToggle.textContent = enabled
-    ? (phoneLayout.matches ? "Write" : "Hide preview")
-    : "Preview";
+function setSourceMode(enabled) {
+  noteInlineEditor.setSourceMode(enabled);
+  sourceToggle.setAttribute("aria-pressed", String(enabled));
 }
-
 function showFormatToolbar(visible) {
   formatToolbar.classList.toggle("hidden", !visible);
   formatToggle.setAttribute("aria-expanded", String(visible));
 }
 
-function updateLivePreview() {
-  cancelAnimationFrame(previewFrame);
-  previewFrame = requestAnimationFrame(() => renderMarkdown(livePreview, noteInlineEditor.value));
-}
-
 function replaceNoteSelection(edit) {
-  noteInlineEditor.setSelectionRange(edit.start, edit.end);
-  noteInlineEditor.focus();
-  if (!document.execCommand("insertText", false, edit.text)) {
-    noteInlineEditor.setRangeText(edit.text, edit.start, edit.end);
-  }
-  noteInlineEditor.setSelectionRange(edit.selectionStart, edit.selectionEnd);
-  keepNoteDraft();
-  updateLivePreview();
+  noteInlineEditor.replace(edit);
 }
 
-noteInlineEditor.addEventListener("input", () => {
-  keepNoteDraft();
-  updateLivePreview();
-});
+noteInlineEditor.addEventListener("input", keepNoteDraft);
 noteInlineTitleInput.addEventListener("input", keepNoteDraft);
 
 async function clipboardImageMarkdown(file, limit) {
@@ -1652,16 +1631,14 @@ noteInlineEditor.addEventListener("paste", async (event) => {
   } catch (error) {
     if (noteEdit === edit && isEditingNote()) showToast(error.message || "Could not paste this image.", "error");
   }
-});
+}, { capture: true });
 noteInlineEditor.addEventListener("select", () => {
   if (noteInlineEditor.selectionStart !== noteInlineEditor.selectionEnd) showFormatToolbar(true);
 });
 formatToggle.addEventListener("click", () => showFormatToolbar(formatToolbar.classList.contains("hidden")));
-previewToggle.addEventListener("click", () => {
-  const enabled = !noteEditorWrapper.classList.contains("show-live-preview");
-  setPreviewMode(enabled);
-  if (enabled) livePreview.focus();
-  else noteInlineEditor.focus();
+sourceToggle.addEventListener("click", () => {
+  setSourceMode(sourceToggle.getAttribute("aria-pressed") !== "true");
+  noteInlineEditor.focus();
 });
 formatToolbar.addEventListener("mousedown", (event) => {
   if (event.target.closest("button")) event.preventDefault();
@@ -1764,18 +1741,20 @@ noteEditorWrapper.addEventListener("keydown", (event) => {
     showFormatToolbar(false);
     noteInlineEditor.focus();
   }
-  if (!(event.metaKey || event.ctrlKey)) return;
-  if (event.key === "Enter") {
+  if (event.isComposing || !(event.metaKey || event.ctrlKey)) return;
+  if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
+    event.stopPropagation();
     activeNoteSaveBtn.click();
   }
   const style = { b: "bold", i: "italic", u: "underline" }[event.key.toLowerCase()];
-  if (style && !event.shiftKey && !event.altKey && event.target === noteInlineEditor ) {
+  if (style && !event.shiftKey && !event.altKey && noteInlineEditor.contains(event.target)) {
     event.preventDefault();
+    event.stopPropagation();
     const { value, selectionStart, selectionEnd } = noteInlineEditor;
     replaceNoteSelection(formatMarkdown(value, selectionStart, selectionEnd, style));
   }
-});
+}, { capture: true });
 
 noteInlineTitleInput.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;

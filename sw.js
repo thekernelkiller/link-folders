@@ -1,5 +1,5 @@
-const CACHE = "plop-shell-v4";
-const shell = ["./index.html", "./app.js", "./firebase-config.js", "./markdown.js", "./documents.js", "./styles.css", "./env.json"];
+const CACHE = "plop-shell-v5";
+const shell = ["./index.html", "./app.js", "./firebase-config.js", "./markdown.js", "./live-editor.js", "./vendor/codemirror.js", "./documents.js", "./styles.css", "./env.json"];
 const firebase = "https://www.gstatic.com/firebasejs/10.8.0/";
 const dependencies = [
   firebase + "firebase-app.js", firebase + "firebase-auth.js", firebase + "firebase-firestore.js",
